@@ -1,0 +1,869 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unified Flow Plot Viewer</title>
+  <style>
+    :root {
+      font-family: Arial, Helvetica, sans-serif;
+      color: #172033;
+      background: #ffffff;
+      --line: #d7dde8;
+      --muted: #667085;
+      --soft: #f5f7fa;
+      --ink: #172033;
+      --accent: #0f766e;
+      --accent-dark: #115e59;
+      --gate: #b42318;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    .app { min-height: 100vh; display: grid; grid-template-columns: minmax(300px, 340px) minmax(0, 1fr); }
+    aside { padding: 18px; background: var(--soft); border-right: 1px solid var(--line); overflow: auto; }
+    main { min-width: 0; padding: 18px; }
+    h1 { margin: 0 0 14px; font-size: 20px; line-height: 1.2; }
+    h2 { margin: 0; font-size: 15px; }
+    label { display: block; margin: 14px 0 6px; color: #344054; font-size: 12px; font-weight: 700; }
+    select, input[type="file"], input[type="range"], input[type="color"], input[type="text"] { width: 100%; }
+    select, input[type="text"] {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: white;
+      color: var(--ink);
+      padding: 9px 10px;
+      font-size: 14px;
+    }
+    input[type="color"] {
+      height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: white;
+      padding: 4px;
+    }
+    button {
+      border: 1px solid var(--accent-dark);
+      border-radius: 6px;
+      background: var(--accent);
+      color: white;
+      padding: 9px 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.secondary { background: white; color: var(--accent-dark); }
+    button:hover { background: var(--accent-dark); color: white; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+    .tabs button { width: auto; max-width: 100%; }
+    .tabs button.active { background: var(--accent-dark); color: white; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+    .value { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .checks { display: grid; gap: 8px; margin-top: 12px; font-size: 13px; }
+    .checks label { margin: 0; display: flex; gap: 8px; align-items: center; font-weight: 500; color: var(--ink); }
+    .status { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.45; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .plot-wrap { min-height: 520px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: white; }
+    canvas { display: block; width: 100%; height: 100%; min-height: 520px; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(280px, 1fr)); gap: 14px; }
+    .panel { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: white; }
+    .panel-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+    .panel-head h2 { min-width: 0; overflow-wrap: anywhere; }
+    .stats { color: var(--muted); font-size: 12px; line-height: 1.45; text-align: right; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+    .quad-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; margin-top: 4px; color: #344054; }
+    .quad-stats span { min-width: 0; overflow-wrap: anywhere; }
+    .maturation-canvas { height: 310px; min-height: 310px; }
+    .empty {
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      padding: 28px;
+      color: var(--muted);
+      background: #fff;
+    }
+    @media (max-width: 980px) {
+      .app { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid var(--line); }
+      .grid { grid-template-columns: 1fr; }
+      .row { grid-template-columns: 1fr; }
+      .stats { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside>
+      <h1>Unified Flow Plot Viewer</h1>
+
+      <label for="files">Input FCS/CSV files</label>
+      <input id="files" type="file" multiple accept=".fcs,.csv,text/csv">
+
+      <div class="checks">
+        <label><input id="singletGate" type="checkbox"> Auto-select singlets</label>
+      </div>
+
+      <div class="tabs">
+        <button id="tabScatter" class="active" type="button">FCS Viewer</button>
+        <button id="tabMaturation" class="secondary" type="button">Multiple Comparison</button>
+      </div>
+
+      <section id="scatterControls">
+        <label for="sample">Sample</label>
+        <select id="sample"></select>
+
+        <div class="row">
+          <div>
+            <label for="xAxis">X axis</label>
+            <select id="xAxis"></select>
+          </div>
+          <div>
+            <label for="yAxis">Y axis</label>
+            <select id="yAxis"></select>
+          </div>
+        </div>
+
+        <label for="pointSize">Point size</label>
+        <input id="pointSize" type="range" min="1" max="5" value="2">
+
+        <label for="scatterGraphType">Graph type</label>
+        <select id="scatterGraphType">
+          <option value="scatter">Scatter</option>
+          <option value="heatmap">Heatmap</option>
+          <option value="contour">Contour</option>
+          <option value="histogram">Histogram</option>
+        </select>
+
+        <div class="row">
+          <div>
+            <label for="xMax">X max</label>
+            <input id="xMax" type="range">
+            <div class="value" id="xMaxValue"></div>
+          </div>
+          <div>
+            <label for="yMax">Y max</label>
+            <input id="yMax" type="range">
+            <div class="value" id="yMaxValue"></div>
+          </div>
+        </div>
+
+        <label for="pointColor">Point color</label>
+        <input id="pointColor" type="color" value="#0f766e">
+
+        <div class="checks">
+          <label><input id="autoScale" type="checkbox" checked> Use FCS log display hints</label>
+          <label><input id="density" type="checkbox" checked> Density coloring</label>
+        </div>
+      </section>
+
+      <section id="maturationControls" style="display:none">
+        <label>Designated channels</label>
+        <div class="row">
+          <div>
+            <label for="gateMarkerName">Gate marker name</label>
+            <input id="gateMarkerName" type="text" placeholder="Input Value">
+          </div>
+          <div>
+            <label for="cd11cChannel">Gate channel</label>
+            <select id="cd11cChannel"></select>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="xMarkerName">X marker name</label>
+            <input id="xMarkerName" type="text" placeholder="Input Value">
+          </div>
+          <div>
+            <label for="cd80Channel">X channel</label>
+            <select id="cd80Channel"></select>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="yMarkerName">Y marker name</label>
+            <input id="yMarkerName" type="text" placeholder="Input Value">
+          </div>
+          <div>
+            <label for="cd86Channel">Y channel</label>
+            <select id="cd86Channel"></select>
+          </div>
+        </div>
+
+        <label for="unstainedSample">Unstained control</label>
+        <select id="unstainedSample"></select>
+
+        <label for="cd11cGate" id="gateMarkerLabel">CD11c+ gate</label>
+        <input id="cd11cGate" type="range" min="0" max="7" step="0.01">
+        <div class="value" id="cd11cValue"></div>
+
+        <label for="cd80Gate" id="xGateLabel">CD80+ quadrant</label>
+        <input id="cd80Gate" type="range" min="0" max="7" step="0.01">
+        <div class="value" id="cd80Value"></div>
+
+        <label for="cd86Gate" id="yGateLabel">CD86+ quadrant</label>
+        <input id="cd86Gate" type="range" min="0" max="7" step="0.01">
+        <div class="value" id="cd86Value"></div>
+
+        <div class="row">
+          <div>
+            <label for="matXMax" id="xMaxLabel">CD80 max</label>
+            <input id="matXMax" type="range">
+            <div class="value" id="matXMaxValue"></div>
+          </div>
+          <div>
+            <label for="matYMax" id="yMaxLabel">CD86 max</label>
+            <input id="matYMax" type="range">
+            <div class="value" id="matYMaxValue"></div>
+          </div>
+        </div>
+
+        <label for="matPointColor">Point color</label>
+        <input id="matPointColor" type="color" value="#0f766e">
+
+        <label for="matGraphType">Graph type</label>
+        <select id="matGraphType">
+          <option value="scatter">Scatter</option>
+          <option value="heatmap">Heatmap</option>
+          <option value="contour">Contour</option>
+          <option value="histogram">Histogram</option>
+        </select>
+
+        <div class="checks">
+          <label><input id="gateCd11c" type="checkbox" checked> <span id="gateOnlyLabel">Show CD11c+ events only</span></label>
+          <label><input id="quadrants" type="checkbox" checked> Show marker quadrants</label>
+        </div>
+      </section>
+
+      <div class="status" id="status">Load `.fcs` or `.csv` files to begin.</div>
+    </aside>
+
+    <main>
+      <section id="scatterView" class="view active">
+        <div class="toolbar">
+          <h2 id="scatterTitle">FCS Viewer</h2>
+          <button id="saveScatter" type="button">Save PNG</button>
+        </div>
+        <div class="plot-wrap"><canvas id="scatterCanvas"></canvas></div>
+      </section>
+
+      <section id="maturationView" class="view">
+        <div class="toolbar">
+          <h2 id="maturationTitle">CD80 vs CD86 Multiple Comparison</h2>
+          <button id="saveMaturation" type="button">Save Combined PNG</button>
+        </div>
+        <div id="maturationGrid" class="grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const state = {datasets: [], tab: "scatter"};
+    const $ = id => document.getElementById(id);
+
+    const els = {
+      files: $("files"), status: $("status"),
+      singletGate: $("singletGate"),
+      tabScatter: $("tabScatter"), tabMaturation: $("tabMaturation"),
+      scatterControls: $("scatterControls"), maturationControls: $("maturationControls"),
+      scatterView: $("scatterView"), maturationView: $("maturationView"),
+      sample: $("sample"), xAxis: $("xAxis"), yAxis: $("yAxis"),
+      autoScale: $("autoScale"), density: $("density"), pointSize: $("pointSize"), scatterGraphType: $("scatterGraphType"),
+      xMax: $("xMax"), yMax: $("yMax"), xMaxValue: $("xMaxValue"), yMaxValue: $("yMaxValue"),
+      pointColor: $("pointColor"), scatterCanvas: $("scatterCanvas"), scatterTitle: $("scatterTitle"),
+      cd11cChannel: $("cd11cChannel"), cd80Channel: $("cd80Channel"), cd86Channel: $("cd86Channel"),
+      gateMarkerName: $("gateMarkerName"), xMarkerName: $("xMarkerName"), yMarkerName: $("yMarkerName"),
+      gateMarkerLabel: $("gateMarkerLabel"), gateOnlyLabel: $("gateOnlyLabel"),
+      xGateLabel: $("xGateLabel"), yGateLabel: $("yGateLabel"), xMaxLabel: $("xMaxLabel"), yMaxLabel: $("yMaxLabel"),
+      unstainedSample: $("unstainedSample"), cd11cGate: $("cd11cGate"), cd80Gate: $("cd80Gate"), cd86Gate: $("cd86Gate"),
+      cd11cValue: $("cd11cValue"), cd80Value: $("cd80Value"), cd86Value: $("cd86Value"),
+      matXMax: $("matXMax"), matYMax: $("matYMax"), matXMaxValue: $("matXMaxValue"), matYMaxValue: $("matYMaxValue"),
+      matPointColor: $("matPointColor"), matGraphType: $("matGraphType"), gateCd11c: $("gateCd11c"), quadrants: $("quadrants"),
+      maturationGrid: $("maturationGrid"), maturationTitle: $("maturationTitle")
+    };
+
+    function ascii(bytes, start, end) {
+      let s = "";
+      for (let i = start; i < end; i++) s += String.fromCharCode(bytes[i]);
+      return s;
+    }
+
+    function parseFcs(buffer, name) {
+      const bytes = new Uint8Array(buffer);
+      const header = ascii(bytes, 0, 58);
+      if (!header.startsWith("FCS")) throw new Error(`${name}: not an FCS file`);
+      const textStart = Number(header.slice(10, 18).trim());
+      const textEnd = Number(header.slice(18, 26).trim());
+      const dataStartHeader = Number(header.slice(26, 34).trim());
+      const dataEndHeader = Number(header.slice(34, 42).trim());
+      const text = ascii(bytes, textStart, textEnd + 1);
+      const delimiter = text[0];
+      const parts = text.split(delimiter);
+      const meta = {};
+      for (let i = 1; i < parts.length - 1; i += 2) meta[parts[i]] = parts[i + 1];
+      const total = Number(meta["$TOT"]);
+      const par = Number(meta["$PAR"]);
+      const datatype = meta["$DATATYPE"];
+      const byteOrder = meta["$BYTEORD"] || "1,2,3,4";
+      if (datatype !== "F") throw new Error(`${name}: only 32-bit float FCS files are currently supported`);
+      if (byteOrder !== "1,2,3,4") throw new Error(`${name}: only little-endian FCS data is currently supported`);
+      const dataStart = Number(meta["$BEGINDATA"] || dataStartHeader);
+      const dataEnd = Number(meta["$ENDDATA"] || dataEndHeader);
+      const view = new DataView(buffer, dataStart, dataEnd - dataStart + 1);
+      const rows = [];
+      for (let r = 0; r < total; r++) {
+        const row = [];
+        for (let c = 0; c < par; c++) row.push(view.getFloat32((r * par + c) * 4, true));
+        rows.push(row);
+      }
+      const channels = [];
+      for (let i = 1; i <= par; i++) {
+        const chName = meta[`$P${i}N`] || `P${i}`;
+        const label = meta[`$P${i}S`] || chName;
+        channels.push({index: i - 1, name: chName, label, display: meta[`P${i}DISPLAY`] || "LIN"});
+      }
+      return {name, kind: "fcs", version: header.slice(0, 6).trim(), channels, data: rows, events: rows.length, metadata: meta};
+    }
+
+    function parseCsvText(text, name) {
+      const rows = [];
+      let row = [], cell = "", inQuote = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i], next = text[i + 1];
+        if (ch === '"' && inQuote && next === '"') { cell += '"'; i++; }
+        else if (ch === '"') inQuote = !inQuote;
+        else if (ch === "," && !inQuote) { row.push(cell); cell = ""; }
+        else if ((ch === "\n" || ch === "\r") && !inQuote) {
+          if (ch === "\r" && next === "\n") i++;
+          row.push(cell); cell = "";
+          if (row.some(v => v.trim() !== "")) rows.push(row);
+          row = [];
+        } else cell += ch;
+      }
+      if (cell || row.length) { row.push(cell); if (row.some(v => v.trim() !== "")) rows.push(row); }
+      if (rows.length < 2) throw new Error(`${name}: CSV has no data rows`);
+      const headers = rows[0].map(h => h.trim());
+      const numericIndexes = headers.map((_, i) => i).filter(i => rows.slice(1).some(r => Number.isFinite(Number(r[i]))));
+      const channels = numericIndexes.map((idx, i) => ({index: i, sourceIndex: idx, name: headers[idx] || `Column ${idx + 1}`, label: headers[idx] || `Column ${idx + 1}`, display: "LIN"}));
+      const data = rows.slice(1).map(r => numericIndexes.map(idx => Number(r[idx]))).filter(r => r.every(Number.isFinite));
+      return {name, kind: "csv", version: "CSV", channels, data, events: data.length, metadata: {}};
+    }
+
+    async function loadFiles(fileList) {
+      const datasets = [];
+      const errors = [];
+      for (const file of fileList) {
+        try {
+          const lower = file.name.toLowerCase();
+          if (lower.endsWith(".fcs")) datasets.push(parseFcs(await file.arrayBuffer(), file.name));
+          else if (lower.endsWith(".csv")) datasets.push(parseCsvText(await file.text(), file.name));
+        } catch (err) {
+          errors.push(err.message);
+        }
+      }
+      state.datasets = datasets.sort((a, b) => naturalName(a.name).localeCompare(naturalName(b.name), undefined, {numeric: true}));
+      setupAfterLoad();
+      els.status.innerHTML = `${datasets.length} dataset(s) loaded.${errors.length ? "<br>" + errors.join("<br>") : ""}`;
+    }
+
+    function naturalName(name) { return name.toLowerCase().replace(/\s+/g, " "); }
+    function currentDataset() { return state.datasets[Number(els.sample.value)] || state.datasets[0]; }
+    function channelLabel(c) { return c.label && c.label !== c.name ? `${c.name} / ${c.label}` : c.name; }
+    function transformed(value, channel) {
+      if (!Number.isFinite(value)) return NaN;
+      if (els.autoScale.checked && channel.display === "LOG") return Math.log10(Math.max(0, value) + 1);
+      return value;
+    }
+    function logValue(value) { return Math.log10(Math.max(0, value) + 1); }
+    function median(values) { return percentile(values, 50); }
+    function findChannelIndex(dataset, names) {
+      const targets = names.map(n => n.toLowerCase());
+      const hit = dataset.channels.find(c => targets.includes(c.name.toLowerCase()) || targets.includes(String(c.label).toLowerCase()));
+      return hit ? hit.index : -1;
+    }
+    function singletInfo(dataset) {
+      if (dataset._singletInfo) return dataset._singletInfo;
+      const fscA = findChannelIndex(dataset, ["FSC-A", "FSC Area", "FSC_AREA"]);
+      const fscH = findChannelIndex(dataset, ["FSC-H", "FSC Height", "FSC_HEIGHT"]);
+      const fscW = findChannelIndex(dataset, ["FSC-Width", "FSC-W", "FSC Width"]);
+      let info = {mode: "none"};
+      if (fscA >= 0 && fscH >= 0) {
+        const ratios = dataset.data
+          .map(row => Math.log10((Math.max(0, row[fscA]) + 1) / (Math.max(0, row[fscH]) + 1)))
+          .filter(Number.isFinite);
+        const med = median(ratios);
+        const absDev = ratios.map(v => Math.abs(v - med));
+        const mad = median(absDev);
+        const robustSigma = mad * 1.4826;
+        const lower = robustSigma > 1e-6 ? med - robustSigma * 3.5 : percentile(ratios, 2);
+        const upper = robustSigma > 1e-6 ? med + robustSigma * 3.5 : percentile(ratios, 98);
+        info = {mode: "ratio", fscA, fscH, lower, upper};
+      } else if (fscW >= 0) {
+        const widths = dataset.data.map(row => row[fscW]).filter(Number.isFinite);
+        info = {mode: "width", fscW, lower: percentile(widths, 2), upper: percentile(widths, 98)};
+      }
+      dataset._singletInfo = info;
+      return info;
+    }
+    function isSinglet(dataset, row) {
+      const info = singletInfo(dataset);
+      if (info.mode === "ratio") {
+        const ratio = Math.log10((Math.max(0, row[info.fscA]) + 1) / (Math.max(0, row[info.fscH]) + 1));
+        return Number.isFinite(ratio) && ratio >= info.lower && ratio <= info.upper;
+      }
+      if (info.mode === "width") {
+        const width = row[info.fscW];
+        return Number.isFinite(width) && width >= info.lower && width <= info.upper;
+      }
+      return true;
+    }
+    function analysisRows(dataset) {
+      if (!els.singletGate.checked) return dataset.data;
+      return dataset.data.filter(row => isSinglet(dataset, row));
+    }
+    function singletSummary(dataset) {
+      const info = singletInfo(dataset);
+      if (info.mode === "none") return "singlet gate unavailable";
+      const kept = analysisRows(dataset).length;
+      const pct = dataset.data.length ? kept / dataset.data.length * 100 : 0;
+      const method = info.mode === "ratio" ? "FSC-A/FSC-H" : "FSC-Width";
+      return `${method} singlets: ${kept.toLocaleString()} / ${dataset.data.length.toLocaleString()} (${pct.toFixed(1)}%)`;
+    }
+    function hexToRgb(hex) {
+      const clean = hex.replace("#", "");
+      const num = parseInt(clean.length === 3 ? clean.split("").map(c => c + c).join("") : clean, 16);
+      return {r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255};
+    }
+    function percentile(values, pct) {
+      const vals = values.filter(Number.isFinite).sort((a, b) => a - b);
+      if (!vals.length) return 0;
+      const pos = (vals.length - 1) * pct / 100;
+      const low = Math.floor(pos), high = Math.ceil(pos);
+      return low === high ? vals[low] : vals[low] + (vals[high] - vals[low]) * (pos - low);
+    }
+    function niceTicks(min, max, count = 5) {
+      if (min === max) return [min];
+      const step = (max - min) / Math.max(1, count - 1);
+      return Array.from({length: count}, (_, i) => min + step * i);
+    }
+
+    function fillSelect(select, options, value = null) {
+      select.innerHTML = "";
+      options.forEach(opt => select.add(new Option(opt.label, opt.value)));
+      if (value !== null && [...select.options].some(o => o.value === String(value))) select.value = String(value);
+    }
+
+    function setupAfterLoad() {
+      if (!state.datasets.length) return;
+      fillSelect(els.sample, state.datasets.map((d, i) => ({label: `${d.name} (${d.events.toLocaleString()} events)`, value: i})));
+      setScatterAxes();
+      setMaturationOptions();
+      drawAll();
+    }
+
+    function setScatterAxes() {
+      const d = currentDataset();
+      const oldX = els.xAxis.value, oldY = els.yAxis.value;
+      fillSelect(els.xAxis, d.channels.map(c => ({label: channelLabel(c), value: c.index})), oldX || "1");
+      fillSelect(els.yAxis, d.channels.map(c => ({label: channelLabel(c), value: c.index})), oldY || "3");
+      if (!els.xAxis.value) els.xAxis.value = "0";
+      if (!els.yAxis.value) els.yAxis.value = String(Math.min(1, d.channels.length - 1));
+      configureScatterAxisSliders();
+    }
+
+    function scatterAutoBounds() {
+      const d = currentDataset();
+      const xi = Number(els.xAxis.value), yi = Number(els.yAxis.value);
+      const xc = d.channels[xi], yc = d.channels[yi];
+      const pts = analysisRows(d).map(row => [transformed(row[xi], xc), transformed(row[yi], yc)]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+      let minX = Math.min(...pts.map(p => p[0])), maxX = Math.max(...pts.map(p => p[0]));
+      let minY = Math.min(...pts.map(p => p[1])), maxY = Math.max(...pts.map(p => p[1]));
+      const padX = (maxX - minX || 1) * 0.04, padY = (maxY - minY || 1) * 0.04;
+      return {minX: minX - padX, maxX: maxX + padX, minY: minY - padY, maxY: maxY + padY};
+    }
+
+    function configureSlider(slider, valueEl, min, max, digits = 4) {
+      const span = Math.max(0.01, max - min);
+      slider.min = String(min + span * 0.05);
+      slider.max = String(max);
+      slider.step = String(span / 300);
+      slider.value = String(max);
+      valueEl.textContent = Number(slider.value).toPrecision(digits);
+    }
+    function configureScatterAxisSliders() {
+      if (!state.datasets.length) return;
+      const b = scatterAutoBounds();
+      configureSlider(els.xMax, els.xMaxValue, b.minX, b.maxX);
+      configureSlider(els.yMax, els.yMaxValue, b.minY, b.maxY);
+    }
+
+    function renderScatter(ctx, w, h) {
+      const d = currentDataset();
+      if (!d) return;
+      const xi = Number(els.xAxis.value), yi = Number(els.yAxis.value);
+      const xc = d.channels[xi], yc = d.channels[yi];
+      const margin = {left: 72, right: 22, top: 22, bottom: 62};
+      const pw = w - margin.left - margin.right, ph = h - margin.top - margin.bottom;
+      const bounds = scatterAutoBounds();
+      let {minX, minY} = bounds;
+      let maxX = Number(els.xMax.value), maxY = Number(els.yMax.value);
+      if (!Number.isFinite(maxX) || maxX <= minX) maxX = bounds.maxX;
+      if (!Number.isFinite(maxY) || maxY <= minY) maxY = bounds.maxY;
+      const pts = analysisRows(d).map(row => [transformed(row[xi], xc), transformed(row[yi], yc)]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+      const sx = v => margin.left + ((v - minX) / (maxX - minX)) * pw;
+      const sy = v => margin.top + ph - ((v - minY) / (maxY - minY)) * ph;
+      const color = hexToRgb(els.pointColor.value);
+      const mode = els.scatterGraphType.value;
+
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+      if (mode === "histogram") {
+        renderHistogram(ctx, pts.map(p => p[0]), minX, maxX, margin, pw, ph, color, xc.name + (els.autoScale.checked && xc.display === "LOG" ? " (log10)" : ""), w, h);
+        return;
+      }
+      ctx.strokeStyle = "#eef1f6"; ctx.lineWidth = 0.75;
+      niceTicks(minX, maxX).forEach(t => { const x = sx(t); ctx.beginPath(); ctx.moveTo(x, margin.top); ctx.lineTo(x, margin.top + ph); ctx.stroke(); });
+      niceTicks(minY, maxY).forEach(t => { const y = sy(t); ctx.beginPath(); ctx.moveTo(margin.left, y); ctx.lineTo(margin.left + pw, y); ctx.stroke(); });
+
+      if (mode === "heatmap" || mode === "contour") {
+        renderBinned2D(ctx, pts, sx, sy, margin, pw, ph, color, mode);
+        drawAxes(ctx, margin, pw, ph, minX, maxX, minY, maxY, xc.name + (els.autoScale.checked && xc.display === "LOG" ? " (log10)" : ""), yc.name + (els.autoScale.checked && yc.display === "LOG" ? " (log10)" : ""), w, h);
+        return;
+      }
+
+      const bins = new Map();
+      if (els.density.checked) pts.forEach(([xv, yv]) => {
+        const k = `${Math.floor((sx(xv) - margin.left) / Math.max(1, pw) * 80)},${Math.floor((sy(yv) - margin.top) / Math.max(1, ph) * 80)}`;
+        bins.set(k, (bins.get(k) || 0) + 1);
+      });
+      const maxBin = Math.max(1, ...bins.values());
+      pts.forEach(([xv, yv]) => {
+        const x = sx(xv), y = sy(yv);
+        if (x < margin.left || x > margin.left + pw || y < margin.top || y > margin.top + ph) return;
+        if (els.density.checked) {
+          const k = `${Math.floor((x - margin.left) / Math.max(1, pw) * 80)},${Math.floor((y - margin.top) / Math.max(1, ph) * 80)}`;
+          const v = (bins.get(k) || 1) / maxBin;
+          ctx.fillStyle = `rgba(${Math.round(color.r * (0.35 + 0.65 * v))}, ${Math.round(color.g * (0.35 + 0.65 * v))}, ${Math.round(color.b * (0.35 + 0.65 * v))}, 0.58)`;
+        } else {
+          ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, 0.45)`;
+        }
+        ctx.beginPath(); ctx.arc(x, y, Number(els.pointSize.value), 0, Math.PI * 2); ctx.fill();
+      });
+
+      drawAxes(ctx, margin, pw, ph, minX, maxX, minY, maxY, xc.name + (els.autoScale.checked && xc.display === "LOG" ? " (log10)" : ""), yc.name + (els.autoScale.checked && yc.display === "LOG" ? " (log10)" : ""), w, h);
+    }
+
+    function renderHistogram(ctx, values, minX, maxX, margin, pw, ph, color, xLabel, w, h) {
+      const bins = 48;
+      const counts = Array(bins).fill(0);
+      values.forEach(v => {
+        if (v < minX || v > maxX) return;
+        const idx = Math.min(bins - 1, Math.max(0, Math.floor((v - minX) / (maxX - minX) * bins)));
+        counts[idx]++;
+      });
+      const maxCount = Math.max(1, ...counts);
+      ctx.strokeStyle = "#eef1f6"; ctx.lineWidth = 0.75;
+      niceTicks(minX, maxX).forEach(t => {
+        const x = margin.left + ((t - minX) / (maxX - minX)) * pw;
+        ctx.beginPath(); ctx.moveTo(x, margin.top); ctx.lineTo(x, margin.top + ph); ctx.stroke();
+      });
+      niceTicks(0, maxCount).forEach(t => {
+        const y = margin.top + ph - (t / maxCount) * ph;
+        ctx.beginPath(); ctx.moveTo(margin.left, y); ctx.lineTo(margin.left + pw, y); ctx.stroke();
+      });
+      const bw = pw / bins;
+      ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, 0.62)`;
+      counts.forEach((count, i) => {
+        const bh = (count / maxCount) * ph;
+        ctx.fillRect(margin.left + i * bw + 1, margin.top + ph - bh, Math.max(1, bw - 2), bh);
+      });
+      drawAxes(ctx, margin, pw, ph, minX, maxX, 0, maxCount, xLabel, "Events", w, h);
+    }
+
+    function renderBinned2D(ctx, pts, sx, sy, margin, pw, ph, color, mode) {
+      const cols = 64, rows = 64;
+      const bins = Array.from({length: rows}, () => Array(cols).fill(0));
+      pts.forEach(([xv, yv]) => {
+        const x = sx(xv), y = sy(yv);
+        if (x < margin.left || x > margin.left + pw || y < margin.top || y > margin.top + ph) return;
+        const c = Math.min(cols - 1, Math.max(0, Math.floor((x - margin.left) / pw * cols)));
+        const r = Math.min(rows - 1, Math.max(0, Math.floor((y - margin.top) / ph * rows)));
+        bins[r][c]++;
+      });
+      const maxBin = Math.max(1, ...bins.flat());
+      const cw = pw / cols, rh = ph / rows;
+      if (mode === "heatmap") {
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+          const v = bins[r][c] / maxBin;
+          if (!v) continue;
+          ctx.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${0.08 + 0.72 * v})`;
+          ctx.fillRect(margin.left + c * cw, margin.top + r * rh, Math.ceil(cw), Math.ceil(rh));
+        }
+        return;
+      }
+      [0.18, 0.36, 0.58].forEach((threshold, level) => {
+        ctx.strokeStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${0.35 + level * 0.2})`;
+        ctx.lineWidth = 1 + level * 0.4;
+        for (let r = 1; r < rows - 1; r++) for (let c = 1; c < cols - 1; c++) {
+          const v = bins[r][c] / maxBin;
+          if (v < threshold) continue;
+          const neighborMin = Math.min(bins[r - 1][c], bins[r + 1][c], bins[r][c - 1], bins[r][c + 1]) / maxBin;
+          if (neighborMin < threshold) ctx.strokeRect(margin.left + c * cw, margin.top + r * rh, cw, rh);
+        }
+      });
+    }
+
+    function drawAxes(ctx, margin, pw, ph, minX, maxX, minY, maxY, xLabel, yLabel, w, h) {
+      const sx = v => margin.left + ((v - minX) / (maxX - minX)) * pw;
+      const sy = v => margin.top + ph - ((v - minY) / (maxY - minY)) * ph;
+      ctx.strokeStyle = "#172033"; ctx.lineWidth = 1.5; ctx.strokeRect(margin.left, margin.top, pw, ph);
+      ctx.font = "11px Arial"; ctx.fillStyle = "#172033"; ctx.strokeStyle = "#172033"; ctx.lineWidth = 1;
+      ctx.textAlign = "center"; ctx.textBaseline = "top";
+      niceTicks(minX, maxX).forEach(t => { const x = sx(t); ctx.beginPath(); ctx.moveTo(x, margin.top + ph); ctx.lineTo(x, margin.top + ph + 5); ctx.stroke(); ctx.fillText(t.toPrecision(3), x, margin.top + ph + 8); });
+      ctx.textAlign = "right"; ctx.textBaseline = "middle";
+      niceTicks(minY, maxY).forEach(t => { const y = sy(t); ctx.beginPath(); ctx.moveTo(margin.left - 5, y); ctx.lineTo(margin.left, y); ctx.stroke(); ctx.fillText(t.toPrecision(3), margin.left - 9, y); });
+      ctx.font = "bold 13px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(xLabel, margin.left + pw / 2, h - 14);
+      ctx.save(); ctx.translate(16, margin.top + ph / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yLabel, 0, 0); ctx.restore();
+    }
+
+    function autoRole(dataset) {
+      const n = dataset.name.toLowerCase();
+      if (n.includes("unstain")) return "unstained";
+      if (n.includes("11c") || n.includes("cd11c")) return "cd11c";
+      if (n.includes("80") || n.includes("cd80")) return "cd80";
+      if (n.includes("86") || n.includes("cd86")) return "cd86";
+      if (n.includes("mhc")) return "mhc";
+      return "group";
+    }
+    function findChannelByNames(channels, names) {
+      const lowered = channels.map(c => ({c, text: `${c.name} ${c.label}`.toLowerCase()}));
+      for (const name of names) {
+        const hit = lowered.find(x => x.text.includes(name.toLowerCase()));
+        if (hit) return hit.c.index;
+      }
+      return channels[0]?.index || 0;
+    }
+    function commonChannels() {
+      const groups = maturationGroups();
+      const source = groups[0] || state.datasets[0];
+      return source ? source.channels : [];
+    }
+    function maturationGroups() {
+      return state.datasets.filter(d => autoRole(d) === "group" && hasAllMaturationChannels(d));
+    }
+    function hasAllMaturationChannels(d) {
+      const ids = [els.cd11cChannel.value, els.cd80Channel.value, els.cd86Channel.value].map(Number);
+      return ids.every(i => d.channels[i] && d.data[0] && Number.isFinite(d.data[0][i]));
+    }
+
+    function setMaturationOptions() {
+      const source = state.datasets.find(d => d.channels.some(c => c.name === "FL6-A")) || state.datasets[0];
+      const channelOptions = (source?.channels || []).map(c => ({label: channelLabel(c), value: c.index}));
+      fillSelect(els.cd11cChannel, channelOptions, findChannelByNames(source?.channels || [], ["CD11c", "FL1-A", "B525-A"]));
+      fillSelect(els.cd80Channel, channelOptions, findChannelByNames(source?.channels || [], ["CD80", "FL6-A", "R660-A"]));
+      fillSelect(els.cd86Channel, channelOptions, findChannelByNames(source?.channels || [], ["CD86", "FL2-A", "B585-A"]));
+      fillSelect(els.unstainedSample, state.datasets.map((d, i) => ({label: d.name, value: i})), String(Math.max(0, state.datasets.findIndex(d => autoRole(d) === "unstained"))));
+      configureMaturationGates();
+      configureMaturationAxisSliders();
+    }
+
+    function markerValues(d) {
+      const ci = Number(els.cd11cChannel.value), x = Number(els.cd80Channel.value), y = Number(els.cd86Channel.value);
+      return analysisRows(d).filter(row => row[ci] !== undefined && row[x] !== undefined && row[y] !== undefined).map(row => [logValue(row[ci]), logValue(row[x]), logValue(row[y])]);
+    }
+    function markerNames() {
+      const gate = els.gateMarkerName.value.trim() || "Gate";
+      const x = els.xMarkerName.value.trim() || "X";
+      const y = els.yMarkerName.value.trim() || "Y";
+      return {gate, x, y};
+    }
+    function updateMarkerLabels() {
+      const names = markerNames();
+      els.gateMarkerLabel.textContent = `${names.gate}+ gate`;
+      els.gateOnlyLabel.textContent = `Show ${names.gate}+ events only`;
+      els.xGateLabel.textContent = `${names.x}+ quadrant`;
+      els.yGateLabel.textContent = `${names.y}+ quadrant`;
+      els.xMaxLabel.textContent = `${names.x} max`;
+      els.yMaxLabel.textContent = `${names.y} max`;
+      els.maturationTitle.textContent = `${names.x} vs ${names.y} Multiple Comparison`;
+    }
+    function configureMaturationGates() {
+      const unstained = state.datasets[Number(els.unstainedSample.value)];
+      const vals = unstained ? markerValues(unstained) : [];
+      const thresholds = vals.length ? [0, 1, 2].map(i => percentile(vals.map(v => v[i]), 99)) : [3.5, 3.5, 3.5];
+      [[els.cd11cGate, thresholds[0]], [els.cd80Gate, thresholds[1]], [els.cd86Gate, thresholds[2]]].forEach(([slider, value]) => {
+        slider.min = "0"; slider.max = String(Math.max(7, value + 1)); slider.step = "0.01"; slider.value = value.toFixed(2);
+      });
+    }
+    function allVisibleMaturationEvents() {
+      const cGate = Number(els.cd11cGate.value);
+      return maturationGroups().flatMap(g => markerValues(g).filter(v => !els.gateCd11c.checked || v[0] >= cGate));
+    }
+    function maturationAutoBounds() {
+      const values = allVisibleMaturationEvents();
+      const xs = values.map(v => v[1]), ys = values.map(v => v[2]);
+      const pad = 0.12;
+      return {minX: Math.min(...xs) - pad, maxX: Math.max(...xs) + pad, minY: Math.min(...ys) - pad, maxY: Math.max(...ys) + pad};
+    }
+    function configureMaturationAxisSliders() {
+      const b = maturationAutoBounds();
+      if (!Number.isFinite(b.maxX)) return;
+      configureSlider(els.matXMax, els.matXMaxValue, b.minX, b.maxX, 3);
+      configureSlider(els.matYMax, els.matYMaxValue, b.minY, b.maxY, 3);
+    }
+    function maturationBounds() {
+      const b = maturationAutoBounds();
+      return {minX: b.minX, minY: b.minY, maxX: Number(els.matXMax.value) || b.maxX, maxY: Number(els.matYMax.value) || b.maxY};
+    }
+
+    function renderMaturationPanel(ctx, w, h, group, bounds) {
+      const margin = {left: 54, right: 18, top: 16, bottom: 46};
+      const pw = w - margin.left - margin.right, ph = h - margin.top - margin.bottom;
+      const xGate = Number(els.cd80Gate.value), yGate = Number(els.cd86Gate.value), cGate = Number(els.cd11cGate.value);
+      const events = markerValues(group).filter(v => !els.gateCd11c.checked || v[0] >= cGate);
+      const sx = v => margin.left + ((v - bounds.minX) / (bounds.maxX - bounds.minX)) * pw;
+      const sy = v => margin.top + ph - ((v - bounds.minY) / (bounds.maxY - bounds.minY)) * ph;
+      const names = markerNames();
+      const color = hexToRgb(els.matPointColor.value);
+      const mode = els.matGraphType.value;
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+      if (mode === "histogram") {
+        renderHistogram(ctx, events.map(v => v[1]), bounds.minX, bounds.maxX, margin, pw, ph, color, `${names.x} (log10)`, w, h);
+        return;
+      }
+      ctx.strokeStyle = "#eef1f5"; ctx.lineWidth = 0.75;
+      for (let i = 0; i <= 4; i++) {
+        const xVal = bounds.minX + (bounds.maxX - bounds.minX) * i / 4, yVal = bounds.minY + (bounds.maxY - bounds.minY) * i / 4;
+        ctx.beginPath(); ctx.moveTo(sx(xVal), margin.top); ctx.lineTo(sx(xVal), margin.top + ph); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(margin.left, sy(yVal)); ctx.lineTo(margin.left + pw, sy(yVal)); ctx.stroke();
+      }
+      if (mode === "heatmap" || mode === "contour") {
+        renderBinned2D(ctx, events.map(v => [v[1], v[2]]), sx, sy, margin, pw, ph, color, mode);
+      } else {
+      const bins = new Map();
+      events.forEach(v => {
+        const k = `${Math.floor((sx(v[1]) - margin.left) / pw * 55)},${Math.floor((sy(v[2]) - margin.top) / ph * 55)}`;
+        bins.set(k, (bins.get(k) || 0) + 1);
+      });
+      const maxBin = Math.max(1, ...bins.values());
+      events.forEach(v => {
+        const x = sx(v[1]), y = sy(v[2]);
+        if (x < margin.left || x > margin.left + pw || y < margin.top || y > margin.top + ph) return;
+        const k = `${Math.floor((x - margin.left) / pw * 55)},${Math.floor((y - margin.top) / ph * 55)}`;
+        const dense = (bins.get(k) || 1) / maxBin;
+        ctx.fillStyle = `rgba(${Math.round(color.r * (0.35 + 0.65 * dense))}, ${Math.round(color.g * (0.35 + 0.65 * dense))}, ${Math.round(color.b * (0.35 + 0.65 * dense))}, 0.58)`;
+        ctx.beginPath(); ctx.arc(x, y, 1.9, 0, Math.PI * 2); ctx.fill();
+      });
+      }
+      if (els.quadrants.checked) {
+        ctx.strokeStyle = "#b42318"; ctx.lineWidth = 1.75; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(sx(xGate), margin.top); ctx.lineTo(sx(xGate), margin.top + ph); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(margin.left, sy(yGate)); ctx.lineTo(margin.left + pw, sy(yGate)); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      drawAxes(ctx, margin, pw, ph, bounds.minX, bounds.maxX, bounds.minY, bounds.maxY, `${names.x} (log10)`, `${names.y} (log10)`, w, h);
+    }
+
+    function drawMaturation() {
+      updateMarkerLabels();
+      els.cd11cValue.textContent = Number(els.cd11cGate.value).toFixed(2);
+      els.cd80Value.textContent = Number(els.cd80Gate.value).toFixed(2);
+      els.cd86Value.textContent = Number(els.cd86Gate.value).toFixed(2);
+      els.matXMaxValue.textContent = Number(els.matXMax.value).toFixed(2);
+      els.matYMaxValue.textContent = Number(els.matYMax.value).toFixed(2);
+      const groups = maturationGroups();
+      if (!groups.length) {
+        const names = markerNames();
+        els.maturationGrid.innerHTML = `<div class="empty">No experimental groups with the selected ${names.gate}/${names.x}/${names.y} channels were found. Load group files such as 1.fcs to 6.fcs, or choose matching marker channels.</div>`;
+        return;
+      }
+      const names = markerNames();
+      const bounds = maturationBounds();
+      els.maturationGrid.innerHTML = "";
+      groups.forEach((group, idx) => {
+        const panel = document.createElement("section");
+        panel.className = "panel";
+        panel.innerHTML = `<div class="panel-head"><h2>${group.name}</h2><div class="stats"></div></div><canvas class="maturation-canvas"></canvas>`;
+        els.maturationGrid.appendChild(panel);
+        const canvas = panel.querySelector("canvas"), ctx = canvas.getContext("2d");
+        const rect = canvas.getBoundingClientRect(), scale = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(rect.width * scale); canvas.height = Math.floor(rect.height * scale);
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        renderMaturationPanel(ctx, rect.width, rect.height, group, bounds);
+        const vals = markerValues(group);
+        const shown = vals.filter(v => !els.gateCd11c.checked || v[0] >= Number(els.cd11cGate.value));
+        const denom = Math.max(1, shown.length);
+        const q1 = shown.filter(v => v[1] < Number(els.cd80Gate.value) && v[2] >= Number(els.cd86Gate.value)).length;
+        const q2 = shown.filter(v => v[1] >= Number(els.cd80Gate.value) && v[2] >= Number(els.cd86Gate.value)).length;
+        const q3 = shown.filter(v => v[1] < Number(els.cd80Gate.value) && v[2] < Number(els.cd86Gate.value)).length;
+        const q4 = shown.filter(v => v[1] >= Number(els.cd80Gate.value) && v[2] < Number(els.cd86Gate.value)).length;
+        const gatePositive = vals.filter(v => v[0] >= Number(els.cd11cGate.value)).length;
+        panel.querySelector(".stats").innerHTML = `${names.gate}+: ${(gatePositive / Math.max(1, vals.length) * 100).toFixed(1)}%<br>shown: ${shown.length.toLocaleString()}<div class="quad-stats"><span>${names.x}-${names.y}+: ${(q1 / denom * 100).toFixed(1)}%</span><span>${names.x}+${names.y}+: ${(q2 / denom * 100).toFixed(1)}%</span><span>${names.x}-${names.y}-: ${(q3 / denom * 100).toFixed(1)}%</span><span>${names.x}+${names.y}-: ${(q4 / denom * 100).toFixed(1)}%</span></div>`;
+      });
+    }
+
+    function drawScatter() {
+      const d = currentDataset();
+      if (!d) return;
+      els.xMaxValue.textContent = Number(els.xMax.value).toPrecision(4);
+      els.yMaxValue.textContent = Number(els.yMax.value).toPrecision(4);
+      const canvas = els.scatterCanvas, ctx = canvas.getContext("2d");
+      const rect = canvas.getBoundingClientRect(), scale = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(rect.width * scale); canvas.height = Math.floor(rect.height * scale);
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      renderScatter(ctx, rect.width, rect.height);
+      const xi = Number(els.xAxis.value), yi = Number(els.yAxis.value);
+      els.scatterTitle.textContent = `${d.name}: ${d.channels[xi].name} vs ${d.channels[yi].name}`;
+      const loaded = `${state.datasets.length} dataset(s) loaded.`;
+      els.status.innerHTML = els.singletGate.checked ? `${loaded}<br>${singletSummary(d)}` : loaded;
+    }
+    function drawAll() {
+      if (!state.datasets.length) return;
+      drawScatter();
+      drawMaturation();
+    }
+
+    function switchTab(tab) {
+      state.tab = tab;
+      els.tabScatter.classList.toggle("active", tab === "scatter");
+      els.tabMaturation.classList.toggle("active", tab === "maturation");
+      els.scatterControls.style.display = tab === "scatter" ? "" : "none";
+      els.maturationControls.style.display = tab === "maturation" ? "" : "none";
+      els.scatterView.classList.toggle("active", tab === "scatter");
+      els.maturationView.classList.toggle("active", tab === "maturation");
+      setTimeout(drawAll, 0);
+    }
+
+    function saveCanvas(canvas, name) {
+      const a = document.createElement("a");
+      a.download = name;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    }
+    $("saveScatter").addEventListener("click", () => saveCanvas(els.scatterCanvas, "scatter_plot.png"));
+    $("saveMaturation").addEventListener("click", () => {
+      const canvases = [...els.maturationGrid.querySelectorAll("canvas")];
+      if (!canvases.length) return;
+      const width = 1500, rowH = 390, height = 70 + Math.ceil(canvases.length / 3) * rowH;
+      const out = document.createElement("canvas"); out.width = width; out.height = height;
+      const ctx = out.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, width, height);
+      const names = markerNames();
+      ctx.fillStyle = "#172033"; ctx.font = "bold 24px Arial"; ctx.fillText(`${names.x} vs ${names.y} Multiple Comparison`, 30, 38);
+      canvases.forEach((canvas, idx) => ctx.drawImage(canvas, 30 + (idx % 3) * 480, 70 + Math.floor(idx / 3) * rowH, 450, 310));
+      saveCanvas(out, "maturation_plots.png");
+    });
+
+    els.files.addEventListener("change", () => loadFiles(els.files.files));
+    els.singletGate.addEventListener("input", () => { configureScatterAxisSliders(); configureMaturationGates(); configureMaturationAxisSliders(); drawAll(); });
+    els.sample.addEventListener("change", () => { setScatterAxes(); drawAll(); });
+    [els.xAxis, els.yAxis, els.autoScale].forEach(el => el.addEventListener("input", () => { configureScatterAxisSliders(); drawScatter(); }));
+    [els.density, els.pointSize, els.scatterGraphType, els.xMax, els.yMax, els.pointColor].forEach(el => el.addEventListener("input", drawScatter));
+    [els.cd11cChannel, els.cd80Channel, els.cd86Channel, els.unstainedSample].forEach(el => el.addEventListener("input", () => { configureMaturationGates(); configureMaturationAxisSliders(); drawMaturation(); }));
+    [els.gateMarkerName, els.xMarkerName, els.yMarkerName].forEach(el => el.addEventListener("input", drawMaturation));
+    [els.cd11cGate, els.gateCd11c].forEach(el => el.addEventListener("input", () => { configureMaturationAxisSliders(); drawMaturation(); }));
+    [els.cd80Gate, els.cd86Gate, els.matXMax, els.matYMax, els.matPointColor, els.matGraphType, els.quadrants].forEach(el => el.addEventListener("input", drawMaturation));
+    els.tabScatter.addEventListener("click", () => switchTab("scatter"));
+    els.tabMaturation.addEventListener("click", () => switchTab("maturation"));
+    window.addEventListener("resize", drawAll);
+  </script>
+</body>
+</html>

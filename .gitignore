@@ -1,0 +1,17 @@
+# Raw flow cytometry data and experiment folders
+*.fcs
+Flow/
+
+# Generated data bundles and exports
+fcs_plots/
+fcs_maturation/
+*.png
+
+# Local runtime files
+*.log
+__pycache__/
+.claude/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
